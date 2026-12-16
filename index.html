@@ -354,7 +354,6 @@ checkYoutubeStatus();
     (session?.provider_refresh_token ? "あり" : "なし");
 }
 
-$("youtubeStatus")
   async function checkYoutubeChannel() {
   const { data } = await db.auth.getSession();
   const token = data.session?.provider_token;
