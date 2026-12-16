@@ -396,6 +396,162 @@ $("youtubeStatus")
 }
 
 $("youtubeStatus").onclick = checkYoutubeChannel;
+  
+let youtubeRunning = false;
+let youtubeTimer = null;
+let youtubeRunId = 0;
+
+async function callYoutube(payload) {
+  const { data } = await db.auth.getSession();
+
+  const session = data.session;
+
+  if (!session?.provider_token) {
+    throw new Error("YouTube再認証が必要です");
+  }
+
+  const response = await fetch(
+    SUPABASE_URL + "/functions/v1/youtube-chat",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "apikey": SUPABASE_KEY,
+        "Authorization":
+          "Bearer " + session.access_token
+      },
+      body: JSON.stringify({
+        ...payload,
+        youtubeToken: session.provider_token
+      })
+    }
+  );
+
+  const result = await response.json();
+
+  if (!response.ok || result.error) {
+    throw new Error(
+      result.error || result.message || "通信エラー"
+    );
+  }
+
+  return result;
+}
+
+function stopYoutube(status = "自動集計停止中") {
+  youtubeRunning = false;
+  youtubeRunId++;
+
+  clearTimeout(youtubeTimer);
+
+  $("youtubeStart").disabled = false;
+  $("youtubeStop").disabled = true;
+  $("youtubeConnect").disabled = false;
+  $("youtubeStatus").textContent = status;
+}
+
+$("youtubeStart").onclick = async () => {
+  if (youtubeRunning) return;
+
+  youtubeRunning = true;
+  const runId = ++youtubeRunId;
+
+  $("youtubeStart").disabled = true;
+  $("youtubeStop").disabled = false;
+  $("youtubeConnect").disabled = true;
+  $("youtubeStatus").textContent = "ライブ検索中…";
+
+  try {
+    const live = await callYoutube({
+      action: "findLive"
+    });
+
+    if (runId !== youtubeRunId) return;
+
+    if (!live.success) {
+      throw new Error(live.message);
+    }
+
+    let pageToken = null;
+    let initialize = true;
+    let total = 0;
+
+    async function poll() {
+      if (
+        !youtubeRunning ||
+        runId !== youtubeRunId
+      ) return;
+
+      try {
+        const result = await callYoutube({
+          action: "poll",
+          liveChatId: live.liveChatId,
+          pageToken,
+          initialize
+        });
+
+        if (
+          !youtubeRunning ||
+          runId !== youtubeRunId
+        ) return;
+
+        if (!result.nextPageToken) {
+          throw new Error("コメント取得を継続できません");
+        }
+
+        initialize = false;
+        pageToken = result.nextPageToken;
+        total += result.addedPoints || 0;
+
+        $("youtubeStatus").textContent =
+          "自動集計中：" + live.title +
+          " ／ 今回の加算：" + total + "pt";
+
+        youtubeTimer = setTimeout(
+          poll,
+          result.pollingIntervalMillis || 5000
+        );
+
+      } catch (error) {
+        if (runId === youtubeRunId) {
+          stopYoutube("エラー：" + error.message);
+        }
+      }
+    }
+
+    await poll();
+
+  } catch (error) {
+    if (runId === youtubeRunId) {
+      stopYoutube("エラー：" + error.message);
+    }
+  }
+};
+
+$("youtubeStop").onclick = () => {
+  stopYoutube();
+};
+
+$("logout").addEventListener("click", () => {
+  stopYoutube();
+});
+
+async function enableYoutubeStart() {
+  const { data } = await db.auth.getSession();
+
+  if (!youtubeRunning) {
+    $("youtubeStart").disabled =
+      !data.session?.provider_token ||
+      data.session?.user?.id !== ADMIN_ID;
+  }
+}
+
+db.auth.onAuthStateChange(() => {
+  setTimeout(enableYoutubeStart, 0);
+});
+
+enableYoutubeStart();
+
 checkLogin();
 </script>
 </body>
