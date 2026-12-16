@@ -587,6 +587,50 @@ db.auth.onAuthStateChange(() => {
 
 checkTwitchStatus();
 checkLogin();
+  
+$("twitchStatus").onclick = async () => {
+  try {
+    const { data } = await db.auth.getSession();
+    const session = data.session;
+
+    if (!session?.provider_token) {
+      throw new Error("Twitch再認証が必要です");
+    }
+
+    const response = await fetch(
+      SUPABASE_URL + "/functions/v1/twitch-chat",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "apikey": SUPABASE_KEY,
+          "Authorization":
+            "Bearer " + session.access_token
+        },
+        body: JSON.stringify({
+          action: "connect",
+          twitchToken: session.provider_token
+        })
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(
+        result.error || "接続エラー"
+      );
+    }
+
+    $("twitchStatus").textContent =
+      "接続成功：" + result.displayName;
+
+  } catch (error) {
+    $("twitchStatus").textContent =
+      "エラー：" + error.message;
+  }
+};
+
 </script>
 </body>
 </html>
