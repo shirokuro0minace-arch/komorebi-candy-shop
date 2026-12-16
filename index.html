@@ -340,6 +340,18 @@ db.auth.onAuthStateChange((event, session) => {
 });
 
 checkYoutubeStatus();
+  async function debugYoutube() {
+  const { data } = await db.auth.getSession();
+  const session = data.session;
+
+  $("youtubeStatus").textContent =
+    "認証情報：" +
+    (session?.provider_token ? "あり" : "なし") +
+    " ／ 更新情報：" +
+    (session?.provider_refresh_token ? "あり" : "なし");
+}
+
+$("youtubeStatus").onclick = debugYoutube;
 checkLogin();
 </script>
 </body>
