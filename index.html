@@ -296,7 +296,14 @@ $("youtubeConnect").onclick = async () => {
     $("youtubeStatus").textContent = error.message;
   }
 };
-async function checkYoutubeStatus() {
+async function enableYoutubeStart() {
+  const { data } = await db.auth.getSession();
+
+  if (!youtubeRunning) {
+    $("youtubeStart").disabled =
+      data.session?.user?.id !== ADMIN_ID;
+  }
+}
   const { data, error } = await db.auth.getUser();
 
   if (error || !data.user) {
