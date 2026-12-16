@@ -309,7 +309,14 @@ $("youtubeConnect").onclick=()=>connectPlatform("youtube"); $("twitchConnect").o
 async function callYoutube(payload) {
   return await callFunction("youtube-chat", payload);
 }
-function stopYoutube(status="自動集計停止中"){youtubeRunning=false;youtubeRunId++;clearTimeout(youtubeTimer);$("youtubeStart").disabled=!youtubeToken;$("youtubeStop").disabled=true;$("youtubeStatus").textContent=status;}
+function stopYoutube(status="自動集計停止中"){
+  youtubeRunning=false;
+  youtubeRunId++;
+  clearTimeout(youtubeTimer);
+  $("youtubeStart").disabled=false;
+  $("youtubeStop").disabled=true;
+  $("youtubeStatus").textContent=status;
+}
 $("youtubeStart").onclick=async()=>{if(youtubeRunning)return;youtubeRunning=true;const id=++youtubeRunId;$("youtubeStart").disabled=true;$("youtubeStop").disabled=false;try{const live=await callYoutube({action:"findLive"});if(!live.success)throw new Error(live.message);let pageToken=null,initialize=true,total=0;async function poll(){if(!youtubeRunning||id!==youtubeRunId)return;try{const r=await callYoutube({action:"poll",liveChatId:live.liveChatId,pageToken,initialize});if(id!==youtubeRunId)return;if(!r.nextPageToken)throw new Error("コメント取得を継続できません");pageToken=r.nextPageToken;initialize=false;total+=r.addedPoints||0;$("youtubeStatus").textContent="自動集計中："+live.title+" ／ "+total+"pt";youtubeTimer=setTimeout(poll,r.pollingIntervalMillis||5000);}catch(e){if(id===youtubeRunId)stopYoutube("エラー："+e.message);}}await poll();}catch(e){if(id===youtubeRunId)stopYoutube("エラー："+e.message);}};
 $("youtubeStop").onclick=()=>stopYoutube();
 $("logout").addEventListener("click",()=>{sessionStorage.removeItem("komorebiYoutubeToken");youtubeToken=null;stopYoutube();});
