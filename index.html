@@ -280,20 +280,271 @@ db.channel("komorebi-status")
     filter: "id=eq.1"
   }, payload => render(payload.new))
   .subscribe();
-$("youtubeConnect").onclick = async () => {
-  $("youtubeStatus").textContent = "Google認証中…";
 
-  const { error } = await db.auth.signInWithOAuth({
-    provider: "google",
-    options: {
-      scopes: "https://www.googleapis.com/auth/youtube.readonly",
-      redirectTo: window.location.origin + window.location.pathname,
-      queryParams: {
+let youtubeRunning = false;
+let youtubeTimer = null;
+let youtubeRunId = 0;
+let youtubeToken = null;
+
+async function callFunction(name, payload) {
+  const { data } = await db.auth.getSession();
+  const session = data.session;
+
+  if (session?.user?.id !== ADMIN_ID) {
+    throw new Error("管理者ログインが必要です");
+  }
+
+  const response = await fetch(
+    SUPABASE_URL + "/functions/v1/" + name,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "apikey": SUPABASE_KEY,
+        "Authorization": "Bearer " + session.access_token
+      },
+      body: JSON.stringify(payload)
+    }
+  );
+
+  const result = await response.json();
+
+  if (!response.ok || result.error) {
+    throw new Error(result.error || "通信エラー");
+  }
+
+  return result;
+}
+
+async function connectPlatform(platform) {
+  const status = $(platform + "Status");
+  const provider = platform === "youtube" ? "google" : "twitch";
+
+  try {
+    const { data, error } = await db.auth.getUserIdentities();
+    if (error) throw error;
+
+    const linked = data.identities.some(
+      identity => identity.provider === provider
+    );
+
+    sessionStorage.setItem("komorebiPending", platform);
+
+    const options = {
+      scopes: platform === "youtube"
+        ? "https://www.googleapis.com/auth/youtube.readonly"
+        : "user:read:chat",
+      redirectTo: location.origin + location.pathname
+    };
+
+    if (platform === "youtube") {
+      options.queryParams = {
         access_type: "offline",
         prompt: "consent"
+      };
+    }
+
+    status.textContent = "認証中…";
+
+    const result = linked
+      ? await db.auth.signInWithOAuth({ provider, options })
+      : await db.auth.linkIdentity({ provider, options });
+
+    if (result.error) throw result.error;
+
+  } catch (error) {
+    sessionStorage.removeItem("komorebiPending");
+    status.textContent = "認証失敗：" + error.message;
+  }
+}
+
+async function saveConnection(platform, session) {
+  const status = $(platform + "Status");
+
+  try {
+    status.textContent = "認証情報を保存中…";
+
+    if (!session?.provider_token) {
+      throw new Error("再認証が必要です");
+    }
+
+    const result = await callFunction("komorebi-auth", {
+      action: "save",
+      platform,
+      accessToken: session.provider_token,
+      refreshToken: session.provider_refresh_token
+    });
+
+    if (!result.success) {
+      throw new Error("保存できませんでした");
+    }
+
+    if (platform === "youtube") {
+      youtubeToken = session.provider_token;
+      $("youtubeStart").disabled = false;
+    }
+
+    status.textContent =
+      "連携保存済み：" + result.channelName;
+
+  } catch (error) {
+    status.textContent = "保存失敗：" + error.message;
+  }
+}
+
+async function initializeConnections() {
+  await checkLogin();
+
+  const { data } = await db.auth.getSession();
+  const session = data.session;
+
+  if (session?.user?.id !== ADMIN_ID) return;
+
+  try {
+    const result = await callFunction("komorebi-auth", {
+      action: "status"
+    });
+
+    for (const platform of ["youtube", "twitch"]) {
+      const connection = result.connections?.find(
+        item => item.platform === platform
+      );
+
+      $(platform + "Status").textContent = connection
+        ? "連携保存済み：" + connection.channel_name
+        : "認証情報未保存";
+    }
+
+  } catch (error) {
+    message("連携状態確認エラー：" + error.message);
+  }
+
+  const pending = sessionStorage.getItem("komorebiPending");
+
+  if (pending === "youtube" || pending === "twitch") {
+    sessionStorage.removeItem("komorebiPending");
+    await saveConnection(pending, session);
+  }
+}
+
+$("youtubeConnect").onclick = () =>
+  connectPlatform("youtube");
+
+$("twitchConnect").onclick = () =>
+  connectPlatform("twitch");
+
+async function callYoutube(payload) {
+  if (!youtubeToken) {
+    throw new Error("YouTube連携ボタンから再認証してください");
+  }
+
+  return await callFunction("youtube-chat", {
+    ...payload,
+    youtubeToken
+  });
+}
+
+function stopYoutube(status = "自動集計停止中") {
+  youtubeRunning = false;
+  youtubeRunId++;
+  clearTimeout(youtubeTimer);
+
+  $("youtubeStart").disabled = !youtubeToken;
+  $("youtubeStop").disabled = true;
+  $("youtubeConnect").disabled = false;
+  $("twitchConnect").disabled = false;
+  $("youtubeStatus").textContent = status;
+}
+
+$("youtubeStart").onclick = async () => {
+  if (youtubeRunning) return;
+
+  youtubeRunning = true;
+  const runId = ++youtubeRunId;
+
+  $("youtubeStart").disabled = true;
+  $("youtubeStop").disabled = false;
+  $("youtubeConnect").disabled = true;
+  $("twitchConnect").disabled = true;
+  $("youtubeStatus").textContent = "ライブ検索中…";
+
+  try {
+    const live = await callYoutube({
+      action: "findLive"
+    });
+
+    if (runId !== youtubeRunId) return;
+    if (!live.success) throw new Error(live.message);
+
+    let pageToken = null;
+    let initialize = true;
+    let total = 0;
+
+    async function poll() {
+      if (!youtubeRunning || runId !== youtubeRunId) return;
+
+      try {
+        const result = await callYoutube({
+          action: "poll",
+          liveChatId: live.liveChatId,
+          pageToken,
+          initialize
+        });
+
+        if (!youtubeRunning || runId !== youtubeRunId) return;
+
+        if (!result.nextPageToken) {
+          throw new Error("コメント取得を継続できません");
+        }
+
+        initialize = false;
+        pageToken = result.nextPageToken;
+        total += result.addedPoints || 0;
+
+        $("youtubeStatus").textContent =
+          "自動集計中：" + live.title +
+          " ／ 今回の加算：" + total + "pt";
+
+        youtubeTimer = setTimeout(
+          poll,
+          result.pollingIntervalMillis || 5000
+        );
+
+      } catch (error) {
+        if (runId === youtubeRunId) {
+          stopYoutube("エラー：" + error.message);
+        }
       }
     }
-  });
+
+    await poll();
+
+  } catch (error) {
+    if (runId === youtubeRunId) {
+      stopYoutube("エラー：" + error.message);
+    }
+  }
+};
+
+$("youtubeStop").onclick = () => stopYoutube();
+
+$("logout").addEventListener("click", () => {
+  youtubeToken = null;
+  stopYoutube();
+});
+
+db.auth.onAuthStateChange((event) => {
+  if (event === "SIGNED_IN") {
+    setTimeout(initializeConnections, 0);
+  }
+});
+
+initializeConnections();
+
+</script>
+</body>
+</html>
+
 
   if (error) {
     $("youtubeStatus").textContent = error.message;
