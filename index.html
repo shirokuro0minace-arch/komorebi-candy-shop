@@ -561,7 +561,40 @@ db.auth.onAuthStateChange(() => {
 });
 
 enableYoutubeStart();
+$("twitchConnect").onclick = async () => {
+  $("twitchStatus").textContent = "Twitch認証中…";
 
+  const { error } = await db.auth.linkIdentity({
+    provider: "twitch",
+    options: {
+      scopes: "user:read:chat",
+      redirectTo:
+        window.location.origin +
+        window.location.pathname
+    }
+  });
+
+  if (error) {
+    $("twitchStatus").textContent = error.message;
+  }
+};
+
+async function checkTwitchStatus() {
+  const { data } = await db.auth.getUserIdentities();
+
+  const linked = data?.identities?.some(
+    identity => identity.provider === "twitch"
+  );
+
+  $("twitchStatus").textContent =
+    linked ? "Twitch連携済み" : "未連携";
+}
+
+db.auth.onAuthStateChange(() => {
+  setTimeout(checkTwitchStatus, 0);
+});
+
+checkTwitchStatus();
 checkLogin();
 </script>
 </body>
