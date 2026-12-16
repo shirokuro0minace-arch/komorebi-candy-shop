@@ -114,7 +114,20 @@ button:disabled {
     <button id="useRescue">救済権を使用</button>
   </div>
 </section>
+<section>
+  <h2>コメント自動連携</h2>
 
+  <h3>🔴 YouTube</h3>
+  <p id="youtubeStatus">未連携</p>
+  <button id="youtubeConnect">YouTube連携</button>
+  <button id="youtubeStart" disabled>自動集計開始</button>
+  <button id="youtubeStop" disabled>自動集計停止</button>
+
+  <hr>
+
+  <h3>🟣 Twitch</h3>
+  <p>未連携</p>
+</section>
 <button id="logout">ログアウト</button>
 </div>
 
@@ -264,7 +277,25 @@ db.channel("komorebi-status")
     filter: "id=eq.1"
   }, payload => render(payload.new))
   .subscribe();
+$("youtubeConnect").onclick = async () => {
+  $("youtubeStatus").textContent = "Google認証中…";
 
+  const { error } = await db.auth.signInWithOAuth({
+    provider: "google",
+    options: {
+      scopes: "https://www.googleapis.com/auth/youtube.readonly",
+      redirectTo: window.location.origin + window.location.pathname,
+      queryParams: {
+        access_type: "offline",
+        prompt: "consent"
+      }
+    }
+  });
+
+  if (error) {
+    $("youtubeStatus").textContent = error.message;
+  }
+};
 checkLogin();
 </script>
 </body>
