@@ -296,6 +296,23 @@ $("youtubeConnect").onclick = async () => {
     $("youtubeStatus").textContent = error.message;
   }
 };
+db.auth.onAuthStateChange((event, session) => {
+  if (session?.user?.id !== ADMIN_ID) return;
+
+  const linked = session.user.identities?.some(
+    identity => identity.provider === "google"
+  );
+
+  if (session.provider_token) {
+    $("youtubeStatus").textContent =
+      "YouTube認証情報取得済み";
+  } else if (linked) {
+    $("youtubeStatus").textContent =
+      "Google連携済み・YouTube再認証が必要";
+  } else {
+    $("youtubeStatus").textContent = "未連携";
+  }
+});  
 checkLogin();
 </script>
 </body>
