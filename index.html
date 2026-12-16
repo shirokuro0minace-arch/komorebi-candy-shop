@@ -297,14 +297,68 @@ async function connectPlatform(platform){
  const r=data.identities.some(i=>i.provider===provider)?await db.auth.signInWithOAuth({provider,options}):await db.auth.linkIdentity({provider,options}); if(r.error)throw r.error;
  }catch(e){sessionStorage.removeItem("komorebiPending");status.textContent="認証失敗："+e.message;}
 }
-async function initializeConnections(){
- await checkLogin(); const {data:{session}}=await db.auth.getSession(); if(session?.user?.id!==ADMIN_ID)return;
- const pending=sessionStorage.getItem("komorebiPending");
- if(pending){sessionStorage.removeItem("komorebiPending");try{if(!session.provider_token)throw new Error("再認証が必要です");const r=await callFunction("komorebi-auth",{action:"save",platform:pending,accessToken:session.provider_token,refreshToken:session.provider_refresh_token});if(!r.success)throw new Error("保存失敗");if(pending==="youtube"){youtubeToken=session.provider_token;}}catch(e){message("保存失敗："+e.message);}}
- 
- try{const r=await callFunction("komorebi-auth",{action:"status"});for(const p of ["youtube","twitch"]){const c=r.connections?.find(x=>x.platform===p);$(p+"Status").textContent=c?"連携保存済み："+c.channel_name:"認証情報未保存";}}catch(e){message(e.message);}
- $("youtubeStart").disabled=!youtubeToken; $("twitchStart").disabled=false;
+
+async function initializeConnections() {
+  await checkLogin();
+
+  const { data: { session } } = await db.auth.getSession();
+
+  if (session?.user?.id !== ADMIN_ID) return;
+
+  const pending = sessionStorage.getItem("komorebiPending");
+
+  if (pending) {
+    sessionStorage.removeItem("komorebiPending");
+
+    try {
+      if (!session.provider_token) {
+        throw new Error("再認証が必要です");
+      }
+
+      const r = await callFunction("komorebi-auth", {
+        action: "save",
+        platform: pending,
+        accessToken: session.provider_token,
+        refreshToken: session.provider_refresh_token
+      });
+
+      if (!r.success) {
+        throw new Error("保存失敗");
+      }
+
+    } catch (e) {
+      message("保存失敗：" + e.message);
+    }
+  }
+
+  try {
+    const r = await callFunction("komorebi-auth", {
+      action: "status"
+    });
+
+    for (const p of ["youtube", "twitch"]) {
+      const c = r.connections?.find(
+        x => x.platform === p
+      );
+
+      const running = p === "youtube"
+        ? youtubeRunning
+        : twitchRunning;
+
+      if (!running) {
+        $(p + "Status").textContent = c
+          ? "連携保存済み：" + c.channel_name
+          : "認証情報未保存";
+
+        $(p + "Start").disabled = !c;
+      }
+    }
+
+  } catch (e) {
+    message(e.message);
+  }
 }
+
 $("youtubeConnect").onclick=()=>connectPlatform("youtube"); $("twitchConnect").onclick=()=>connectPlatform("twitch");
 async function callYoutube(payload) {
   return await callFunction("youtube-chat", payload);
