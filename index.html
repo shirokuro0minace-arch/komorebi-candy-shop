@@ -203,7 +203,7 @@ $("loginButton").onclick = async () => {
   }
 
   message("");
-  await checkLogin();
+  await initializeConnections();
 };
 
 async function change(pointDelta, rescueDelta) {
@@ -280,7 +280,7 @@ db.channel("komorebi-status")
   }, payload => render(payload.new))
   .subscribe();
 
-let youtubeToken = null, youtubeRunning = false, youtubeTimer, youtubeRunId = 0;
+let youtubeRunning = false, youtubeTimer, youtubeRunId = 0;
 async function callFunction(name, payload) {
  const {data:{session}} = await db.auth.getSession();
  if(session?.user?.id !== ADMIN_ID) throw new Error("管理者ログインが必要です");
@@ -350,12 +350,15 @@ async function initializeConnections() {
           ? "連携保存済み：" + c.channel_name
           : "認証情報未保存";
 
-        $(p + "Start").disabled = !c;
+        $(p + "Start").disabled = false;
       }
     }
 
   } catch (e) {
-    message(e.message);
+    message("連携状態の確認失敗：" + e.message);
+  } finally {
+    if (!youtubeRunning) $("youtubeStart").disabled = false;
+    if (!twitchRunning) $("twitchStart").disabled = false;
   }
 }
 
@@ -373,8 +376,8 @@ function stopYoutube(status="自動集計停止中"){
 }
 $("youtubeStart").onclick=async()=>{if(youtubeRunning)return;youtubeRunning=true;const id=++youtubeRunId;$("youtubeStart").disabled=true;$("youtubeStop").disabled=false;try{const live=await callYoutube({action:"findLive"});if(!live.success)throw new Error(live.message);let pageToken=null,initialize=true,total=0;async function poll(){if(!youtubeRunning||id!==youtubeRunId)return;try{const r=await callYoutube({action:"poll",liveChatId:live.liveChatId,pageToken,initialize});if(id!==youtubeRunId)return;if(!r.nextPageToken)throw new Error("コメント取得を継続できません");pageToken=r.nextPageToken;initialize=false;total+=r.addedPoints||0;$("youtubeStatus").textContent="自動集計中："+live.title+" ／ "+total+"pt";youtubeTimer=setTimeout(poll,r.pollingIntervalMillis||5000);}catch(e){if(id===youtubeRunId)stopYoutube("エラー："+e.message);}}await poll();}catch(e){if(id===youtubeRunId)stopYoutube("エラー："+e.message);}};
 $("youtubeStop").onclick=()=>stopYoutube();
-$("logout").addEventListener("click",()=>{sessionStorage.removeItem("komorebiYoutubeToken");youtubeToken=null;stopYoutube();});
-let twitchSocket = null; let twitchRunning = false; let twitchRunId = 0; let twitchTotal = 0; function stopTwitch(status = "自動集計停止中") { twitchRunning = false; twitchRunId++; if (twitchSocket) { twitchSocket.close(); twitchSocket = null; } $("twitchStart").disabled = false; $("twitchStop").disabled = true; $("twitchStatus").textContent = status; } function openTwitchSocket(url, runId, reconnect = false) { const socket = new WebSocket(url); socket.onmessage = async (event) => { if (!twitchRunning || runId !== twitchRunId) return; try { const data = JSON.parse(event.data); const type = data.metadata?.message_type; if (type === "session_welcome") { const oldSocket = twitchSocket; twitchSocket = socket; if (reconnect) { if (oldSocket && oldSocket !== socket) { oldSocket.close(); } return; } const result = await callFunction("twitch-chat", { action: "subscribe", sessionId: data.payload.session.id }); if (!twitchRunning || runId !== twitchRunId) return; $("twitchStatus").textContent = "自動集計中：" + result.channelName + " ／ 今回の加算：0pt"; } if (type === "notification") { const comment = data.payload?.event; if (!comment?.message_id || !comment?.chatter_user_id || !comment?.message?.text) return; const result = await callFunction("twitch-chat", { action: "comment", commentId: comment.message_id, userId: comment.chatter_user_id, message: comment.message.text }); if (!twitchRunning || runId !== twitchRunId) return; twitchTotal += result.addedPoints || 0; $("twitchStatus").textContent = "自動集計中 ／ 今回の加算：" + twitchTotal + "pt"; } if (type === "session_reconnect") { openTwitchSocket( data.payload.session.reconnect_url, runId, true ); } if (type === "revocation") { stopTwitch("Twitchの再認証が必要です"); } } catch (error) { if (runId === twitchRunId) { stopTwitch("エラー：" + error.message); } } }; socket.onerror = () => { if (runId === twitchRunId) { stopTwitch("Twitch接続エラー"); } }; socket.onclose = () => { if ( twitchRunning && runId === twitchRunId && twitchSocket === socket ) { stopTwitch("接続が切れました。再開してください"); } }; if (!reconnect) twitchSocket = socket; } $("twitchStart").onclick = async () => { if (twitchRunning) return; twitchRunning = true; twitchTotal = 0; const runId = ++twitchRunId; $("twitchStart").disabled = true; $("twitchStop").disabled = false; $("twitchStatus").textContent = "Twitch接続中…"; try { await callFunction("twitch-chat", { action: "connect" }); if (!twitchRunning || runId !== twitchRunId) return; openTwitchSocket( "wss://eventsub.wss.twitch.tv/ws", runId ); } catch (error) { if (runId === twitchRunId) { stopTwitch("エラー：" + error.message); } } }; $("twitchStop").onclick = () => stopTwitch(); $("logout").addEventListener("click", () => { stopTwitch(); }); $("twitchStart").disabled = false;
+$("logout").addEventListener("click",()=>{sessionStorage.removeItem("komorebiYoutubeToken");stopYoutube();});
+let twitchSocket = null; let twitchRunning = false; let twitchRunId = 0; let twitchTotal = 0; function stopTwitch(status = "自動集計停止中") { twitchRunning = false; twitchRunId++; if (twitchSocket) { twitchSocket.close(); twitchSocket = null; } $("twitchStart").disabled = false; $("twitchStop").disabled = true; $("twitchStatus").textContent = status; } function openTwitchSocket(url, runId, reconnect = false) { const socket = new WebSocket(url); socket.onmessage = async (event) => { if (!twitchRunning || runId !== twitchRunId) return; try { const data = JSON.parse(event.data); const type = data.metadata?.message_type; if (type === "session_welcome") { const oldSocket = twitchSocket; twitchSocket = socket; if (reconnect) { if (oldSocket && oldSocket !== socket) { oldSocket.close(); } return; } const result = await callFunction("twitch-chat", { action: "subscribe", sessionId: data.payload.session.id }); if (!twitchRunning || runId !== twitchRunId) return; $("twitchStatus").textContent = "自動集計中：" + result.channelName + " ／ 今回の加算：0pt"; } if (type === "notification") { const comment = data.payload?.event; if (!comment?.message_id || !comment?.chatter_user_id || !comment?.message?.text) return; const result = await callFunction("twitch-chat", { action: "comment", commentId: comment.message_id, userId: comment.chatter_user_id, message: comment.message.text }); if (!twitchRunning || runId !== twitchRunId) return; twitchTotal += result.addedPoints || 0; $("twitchStatus").textContent = "自動集計中 ／ 今回の加算：" + twitchTotal + "pt"; } if (type === "session_reconnect") { openTwitchSocket( data.payload.session.reconnect_url, runId, true ); } if (type === "revocation") { stopTwitch("Twitchの再認証が必要です"); } } catch (error) { if (runId === twitchRunId) { stopTwitch("エラー：" + error.message); } } }; socket.onerror = () => { if (runId === twitchRunId) { stopTwitch("Twitch接続エラー"); } }; socket.onclose = () => { if ( twitchRunning && runId === twitchRunId && twitchSocket === socket ) { stopTwitch("接続が切れました。再開してください"); } }; if (!reconnect) twitchSocket = socket; } $("twitchStart").onclick = async () => { if (twitchRunning) return; twitchRunning = true; twitchTotal = 0; const runId = ++twitchRunId; $("twitchStart").disabled = true; $("twitchStop").disabled = false; $("twitchStatus").textContent = "Twitch接続中…"; try { await callFunction("twitch-chat", { action: "connect" }); if (!twitchRunning || runId !== twitchRunId) return; openTwitchSocket( "wss://eventsub.wss.twitch.tv/ws", runId ); } catch (error) { if (runId === twitchRunId) { stopTwitch("エラー：" + error.message); } } }; $("twitchStop").onclick = () => stopTwitch(); $("logout").addEventListener("click", () => { stopTwitch(); });
  db.auth.onAuthStateChange((event)=>{if(event==="SIGNED_IN"&&!youtubeRunning&&!twitchRunning)setTimeout(initializeConnections,0);});
  initializeConnections();
 </script>
