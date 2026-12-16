@@ -1,0 +1,271 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>こもれび飴屋 管理画面</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+* { box-sizing: border-box; }
+body {
+  background: #fff6e8;
+  color: #79563e;
+  font-family: sans-serif;
+  margin: 0;
+  padding: 24px;
+}
+main {
+  max-width: 600px;
+  margin: auto;
+}
+h1, h2 { text-align: center; }
+section {
+  background: #fffdf8;
+  border: 2px solid #ead7bd;
+  border-radius: 24px;
+  padding: 24px;
+  margin-bottom: 20px;
+}
+input, button {
+  font: inherit;
+  border-radius: 12px;
+  padding: 12px;
+  margin: 5px 0;
+}
+input {
+  width: 100%;
+  border: 1px solid #d9c4ac;
+}
+button {
+  background: #e9a15e;
+  color: white;
+  border: none;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+.buttons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.buttons button { flex: 1; }
+.gauge {
+  background: #f1e3cf;
+  height: 26px;
+  border-radius: 20px;
+  overflow: hidden;
+}
+#bar {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg,#ffd58c,#ed9b60);
+  transition: width .3s;
+}
+.number {
+  font-size: 32px;
+  font-weight: bold;
+  text-align: center;
+}
+#message {
+  white-space: pre-wrap;
+  text-align: center;
+}
+</style>
+</head>
+<body>
+<main>
+<h1>🍬 こもれび飴屋</h1>
+
+<section id="login">
+  <h2>店主ログイン</h2>
+  <input id="email" type="email" placeholder="メールアドレス">
+  <input id="password" type="password" placeholder="パスワード">
+  <button id="loginButton">ログイン</button>
+</section>
+
+<div id="admin" hidden>
+<section>
+  <h2>救済ゲージ</h2>
+  <div class="number" id="points">0 / 50</div>
+  <div class="gauge"><div id="bar"></div></div>
+  <h2>保有救済権</h2>
+  <div class="number" id="rescues">0 回</div>
+</section>
+
+<section>
+  <h2>ポイント操作</h2>
+  <div class="buttons">
+    <button data-point="1">+1</button>
+    <button data-point="5">+5</button>
+    <button data-point="10">+10</button>
+    <button data-point="-1">-1</button>
+    <button data-point="-5">-5</button>
+  </div>
+</section>
+
+<section>
+  <h2>救済権操作</h2>
+  <div class="buttons">
+    <button id="addRescue">救済権 +1</button>
+    <button id="useRescue">救済権を使用</button>
+  </div>
+</section>
+
+<button id="logout">ログアウト</button>
+</div>
+
+<p id="message"></p>
+</main>
+
+<script>
+const SUPABASE_URL = "https://qxnuuradfwzdhocnoioh.supabase.co";
+const SUPABASE_KEY = "sb_publishable__312q7SzbmPJ87SGKSWidg_A4AjwTKH";
+
+const ADMIN_ID = "1200809a-bc62-4751-8753-d5d9503a58fe";
+
+const db = window.supabase.createClient(
+  SUPABASE_URL, SUPABASE_KEY
+);
+
+const $ = id => document.getElementById(id);
+let busy = false;
+
+function message(text) {
+  $("message").textContent = text;
+}
+
+function render(data) {
+  $("points").textContent = data.points + " / 50";
+  $("rescues").textContent = data.rescue_count + " 回";
+  $("bar").style.width =
+    Math.min(100, data.points * 2) + "%";
+}
+
+async function refresh() {
+  const { data, error } = await db
+    .from("komorebi_status")
+    .select("*")
+    .eq("id", 1)
+    .single();
+
+  if (error) {
+    message(error.message);
+    return;
+  }
+  render(data);
+}
+
+async function checkLogin() {
+  const { data } = await db.auth.getUser();
+  const allowed = data.user?.id === ADMIN_ID;
+  $("login").hidden = allowed;
+  $("admin").hidden = !allowed;
+  if (allowed) await refresh();
+}
+
+$("loginButton").onclick = async () => {
+  const { data, error } =
+    await db.auth.signInWithPassword({
+      email: $("email").value,
+      password: $("password").value
+    });
+
+  if (error) {
+    message(error.message);
+    return;
+  }
+
+  $("password").value = "";
+
+  if (data.user?.id !== ADMIN_ID) {
+    await db.auth.signOut();
+    message("管理者のみログインできます");
+    return;
+  }
+
+  message("");
+  await checkLogin();
+};
+
+async function change(pointDelta, rescueDelta) {
+  if (busy) return;
+  busy = true;
+
+  try {
+    const { data, error } = await db
+      .from("komorebi_status")
+      .select("*")
+      .eq("id", 1)
+      .single();
+
+    if (error) throw error;
+
+    let points = Math.max(0, data.points + pointDelta);
+    let rescues = Math.max(
+      0, data.rescue_count + rescueDelta
+    );
+
+    rescues += Math.floor(points / 50);
+    points %= 50;
+
+    const { data: updated, error: updateError } =
+      await db.from("komorebi_status")
+        .update({
+          points,
+          rescue_count: rescues,
+          updated_at: new Date().toISOString()
+        })
+        .eq("id", 1)
+        .eq("points", data.points)
+        .eq("rescue_count", data.rescue_count)
+        .select()
+        .maybeSingle();
+
+    if (updateError) throw updateError;
+
+    if (!updated) {
+      message("数値が変化しました。もう一度操作してください");
+      await refresh();
+      return;
+    }
+
+    render(updated);
+    message("");
+  } catch (e) {
+    message(e.message);
+  } finally {
+    busy = false;
+  }
+}
+
+document.querySelectorAll("[data-point]")
+  .forEach(button => {
+    button.onclick = () =>
+      change(Number(button.dataset.point), 0);
+  });
+
+$("addRescue").onclick = () => change(0, 1);
+$("useRescue").onclick = () => change(0, -1);
+
+$("logout").onclick = async () => {
+  await db.auth.signOut();
+  await checkLogin();
+};
+
+db.channel("komorebi-status")
+  .on("postgres_changes", {
+    event: "UPDATE",
+    schema: "public",
+    table: "komorebi_status",
+    filter: "id=eq.1"
+  }, payload => render(payload.new))
+  .subscribe();
+
+checkLogin();
+</script>
+</body>
+</html>
