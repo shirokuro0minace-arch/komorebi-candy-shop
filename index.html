@@ -684,6 +684,59 @@ $("youtubeStatus").onclick = () =>
 $("twitchStatus").onclick = () =>
   saveConnection("twitch");
 
+
+async function saveConnection(platform) {
+  const status = $(platform + "Status");
+
+  try {
+    status.textContent = "認証情報を保存中…";
+
+    const { data } = await db.auth.getSession();
+    const session = data.session;
+
+    if (!session?.provider_token) {
+      throw new Error("再認証が必要です");
+    }
+
+    const response = await fetch(
+      SUPABASE_URL + "/functions/v1/komorebi-auth",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "apikey": SUPABASE_KEY,
+          "Authorization": "Bearer " + session.access_token
+        },
+        body: JSON.stringify({
+          action: "save",
+          platform: platform,
+          accessToken: session.provider_token,
+          refreshToken: session.provider_refresh_token
+        })
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || "保存エラー");
+    }
+
+    status.textContent =
+      "連携保存済み：" + result.channelName;
+
+  } catch (error) {
+    status.textContent =
+      "保存失敗：" + error.message;
+  }
+}
+
+$("youtubeStatus").onclick = () =>
+  saveConnection("youtube");
+
+$("twitchStatus").onclick = () =>
+  saveConnection("twitch");
+
 </script>
 </body>
 </html>
