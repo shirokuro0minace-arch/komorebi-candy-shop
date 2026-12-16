@@ -280,7 +280,7 @@ db.channel("komorebi-status")
 $("youtubeConnect").onclick = async () => {
   $("youtubeStatus").textContent = "Google認証中…";
 
-  const { error } = await db.auth.signInWithOAuth({
+  const { error } = await db.auth.linkIdentity({
     provider: "google",
     options: {
       scopes: "https://www.googleapis.com/auth/youtube.readonly",
