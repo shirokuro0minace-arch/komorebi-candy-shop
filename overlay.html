@@ -1,0 +1,164 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>こもれび飴屋 救済ゲージ</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+* {
+  box-sizing: border-box;
+}
+html, body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+}
+body {
+  font-family: "Meiryo", sans-serif;
+  color: #79563e;
+}
+#overlay {
+  width: 590px;
+  height: 80px;
+  margin: 5px;
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  background: #fff8eb;
+  border: 2px solid #e2c9a7;
+  border-radius: 20px;
+}
+.label {
+  font-size: 23px;
+  font-weight: bold;
+  white-space: nowrap;
+}
+.gauge-area {
+  flex: 1;
+  min-width: 0;
+}
+#points {
+  font-size: 17px;
+  font-weight: bold;
+  text-align: right;
+  margin-bottom: 4px;
+}
+.track {
+  height: 18px;
+  background: #eaddc4;
+  border-radius: 20px;
+  overflow: hidden;
+}
+#bar {
+  height: 100%;
+  width: 0%;
+  border-radius: 20px;
+  background: linear-gradient(
+    90deg, #ffd28c, #e99b58
+  );
+  transition: width 0.4s ease;
+}
+.rescue {
+  padding: 10px 12px;
+  background: #f5e5ce;
+  border-radius: 12px;
+  font-size: 21px;
+  font-weight: bold;
+  white-space: nowrap;
+}
+#connection {
+  font-size: 12px;
+  text-align: right;
+}
+</style>
+</head>
+<body>
+
+<div id="overlay">
+  <div class="label">🍬 救済</div>
+
+  <div class="gauge-area">
+    <div id="points">-- / 50 pt</div>
+    <div class="track">
+      <div id="bar"></div>
+    </div>
+    <div id="connection">接続中</div>
+  </div>
+
+  <div class="rescue">
+    救済権 × <span id="rescues">--</span>
+  </div>
+</div>
+
+<script>
+const SUPABASE_URL = "https://qxnuuradfwzdhocnoioh.supabase.co";
+const SUPABASE_KEY = "sb_publishable__312q7SzbmPJ87SGKSWidg_A4AjwTKH";
+
+const db = window.supabase.createClient(
+  SUPABASE_URL,
+  SUPABASE_KEY,
+  {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false
+    }
+  }
+);
+
+let lastUpdated = 0;
+
+function render(data) {
+  const timestamp = Date.parse(data.updated_at);
+
+  if (timestamp < lastUpdated) return;
+  lastUpdated = timestamp;
+
+  document.getElementById("points").textContent =
+    data.points + " / 50 pt";
+
+  document.getElementById("rescues").textContent =
+    data.rescue_count;
+
+  document.getElementById("bar").style.width =
+    Math.max(0, Math.min(100, data.points * 2)) + "%";
+
+  document.getElementById("connection").textContent = "";
+}
+
+async function refresh() {
+  const { data, error } = await db
+    .from("komorebi_status")
+    .select("points,rescue_count,updated_at")
+    .eq("id", 1)
+    .single();
+
+  if (error) {
+    document.getElementById("connection").textContent =
+      "再接続中";
+    return;
+  }
+
+  render(data);
+}
+
+db.channel("komorebi-overlay")
+  .on("postgres_changes", {
+    event: "UPDATE",
+    schema: "public",
+    table: "komorebi_status",
+    filter: "id=eq.1"
+  }, payload => render(payload.new))
+  .subscribe(status => {
+    if (status === "SUBSCRIBED") refresh();
+  });
+
+refresh();
+setInterval(refresh, 10000);
+</script>
+
+</body>
+</html>
